@@ -1,0 +1,141 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Configuration>
+  <ViewDefinitions>
+    <View>
+      <Name>PRDoctor.Diagnosis.Table</Name>
+      <ViewSelectedBy><TypeName>PRDoctor.Diagnosis</TypeName></ViewSelectedBy>
+      <TableControl>
+        <TableHeaders>
+          <TableColumnHeader><Label>Pr</Label><Width>6</Width><Alignment>Right</Alignment></TableColumnHeader>
+          <TableColumnHeader><Label>Mergeable</Label><Width>9</Width></TableColumnHeader>
+          <TableColumnHeader><Label>Block</Label><Width>5</Width><Alignment>Right</Alignment></TableColumnHeader>
+          <TableColumnHeader><Label>Warn</Label><Width>4</Width><Alignment>Right</Alignment></TableColumnHeader>
+          <TableColumnHeader><Label>Summary</Label></TableColumnHeader>
+        </TableHeaders>
+        <TableRowEntries>
+          <TableRowEntry>
+            <Wrap />
+            <TableColumnItems>
+              <TableColumnItem><PropertyName>Pr</PropertyName></TableColumnItem>
+              <TableColumnItem><PropertyName>Mergeable</PropertyName></TableColumnItem>
+              <TableColumnItem><ScriptBlock>@($_.Findings | Where-Object { $_.Severity -eq 'Blocking' -and $_.Cause -eq 'RootCause' }).Count</ScriptBlock></TableColumnItem>
+              <TableColumnItem><ScriptBlock>@($_.Findings | Where-Object { $_.Severity -eq 'Warning' -and $_.Cause -eq 'RootCause' }).Count</ScriptBlock></TableColumnItem>
+              <TableColumnItem><PropertyName>Summary</PropertyName></TableColumnItem>
+            </TableColumnItems>
+          </TableRowEntry>
+        </TableRowEntries>
+      </TableControl>
+    </View>
+    <View>
+      <Name>PRDoctor.Diagnosis.List</Name>
+      <ViewSelectedBy><TypeName>PRDoctor.Diagnosis</TypeName></ViewSelectedBy>
+      <ListControl>
+        <ListEntries>
+          <ListEntry>
+            <ListItems>
+              <ListItem><PropertyName>Pr</PropertyName></ListItem>
+              <ListItem><PropertyName>Repo</PropertyName></ListItem>
+              <ListItem><PropertyName>Title</PropertyName></ListItem>
+              <ListItem><PropertyName>HeadSha</PropertyName></ListItem>
+              <ListItem><Label>Branch</Label><ScriptBlock>"$($_.HeadRef) -> $($_.BaseRef)"</ScriptBlock></ListItem>
+              <ListItem><PropertyName>MergeState</PropertyName></ListItem>
+              <ListItem><PropertyName>Mergeable</PropertyName></ListItem>
+              <ListItem><PropertyName>Summary</PropertyName></ListItem>
+              <ListItem><Label>Findings</Label><ScriptBlock>
+                $n = 0
+                ($_.Findings | ForEach-Object {
+                  $n++
+                  $text = "[$n] $($_.Severity) / $($_.Cause) / confidence $($_.Confidence)$(if ($_.Flakiness) { " / $($_.Flakiness)" }) / rule $($_.RuleId)`n    $($_.Title)"
+                  $s = 0
+                  foreach ($step in $_.FixSteps) { $s++; $text += "`n      $s. $step" }
+                  foreach ($c in $_.FixCommands) { $text += "`n      &gt; $c" }
+                  if ($_.DocUrl) { $text += "`n      docs: $($_.DocUrl)" }
+                  $text += "`n    Evidence:`n" + ((([string]$_.Evidence) -split "`n" | ForEach-Object { "      | $_" }) -join "`n")
+                  $text
+                }) -join "`n`n"
+              </ScriptBlock></ListItem>
+              <ListItem><Label>Cascading</Label><ScriptBlock>"$($_.CascadingCount) cascading failure(s)$(if ($_.CascadingCount -and -not ($_.Findings | Where-Object Cause -eq 'Cascading')) { ' hidden; use -IncludeCascading' })"</ScriptBlock></ListItem>
+              <ListItem><PropertyName>CacheDirectory</PropertyName></ListItem>
+            </ListItems>
+          </ListEntry>
+        </ListEntries>
+      </ListControl>
+    </View>
+    <View>
+      <Name>PRDoctor.Finding.Table</Name>
+      <ViewSelectedBy><TypeName>PRDoctor.Finding</TypeName></ViewSelectedBy>
+      <TableControl>
+        <TableHeaders>
+          <TableColumnHeader><Label>Severity</Label><Width>8</Width></TableColumnHeader>
+          <TableColumnHeader><Label>Cause</Label><Width>9</Width></TableColumnHeader>
+          <TableColumnHeader><Label>Conf</Label><Width>6</Width></TableColumnHeader>
+          <TableColumnHeader><Label>Category</Label><Width>14</Width></TableColumnHeader>
+          <TableColumnHeader><Label>Title</Label></TableColumnHeader>
+        </TableHeaders>
+        <TableRowEntries>
+          <TableRowEntry>
+            <Wrap />
+            <TableColumnItems>
+              <TableColumnItem><PropertyName>Severity</PropertyName></TableColumnItem>
+              <TableColumnItem><PropertyName>Cause</PropertyName></TableColumnItem>
+              <TableColumnItem><PropertyName>Confidence</PropertyName></TableColumnItem>
+              <TableColumnItem><PropertyName>Category</PropertyName></TableColumnItem>
+              <TableColumnItem><ScriptBlock>"$($_.Title)$(if ($_.Flakiness) { ' (probably flaky)' })"</ScriptBlock></TableColumnItem>
+            </TableColumnItems>
+          </TableRowEntry>
+        </TableRowEntries>
+      </TableControl>
+    </View>
+    <View>
+      <Name>PRDoctor.Finding.List</Name>
+      <ViewSelectedBy><TypeName>PRDoctor.Finding</TypeName></ViewSelectedBy>
+      <ListControl>
+        <ListEntries>
+          <ListEntry>
+            <ListItems>
+              <ListItem><PropertyName>Severity</PropertyName></ListItem>
+              <ListItem><PropertyName>Title</PropertyName></ListItem>
+              <ListItem><PropertyName>Category</PropertyName></ListItem>
+              <ListItem><PropertyName>Layer</PropertyName></ListItem>
+              <ListItem><PropertyName>RuleId</PropertyName></ListItem>
+              <ListItem><PropertyName>Cause</PropertyName></ListItem>
+              <ListItem><Label>CascadesFrom</Label><ScriptBlock>$_.CascadesFrom -join ', '</ScriptBlock><ItemSelectionCondition><ScriptBlock>@($_.CascadesFrom).Count -gt 0</ScriptBlock></ItemSelectionCondition></ListItem>
+              <ListItem><PropertyName>Confidence</PropertyName></ListItem>
+              <ListItem><PropertyName>Flakiness</PropertyName><ItemSelectionCondition><ScriptBlock>$_.Flakiness</ScriptBlock></ItemSelectionCondition></ListItem>
+              <ListItem><Label>FixSteps</Label><ScriptBlock>$n = 0; ($_.FixSteps | ForEach-Object { $n++; "$n. $_" }) -join "`n"</ScriptBlock></ListItem>
+              <ListItem><Label>FixCommands</Label><ScriptBlock>$_.FixCommands -join "`n"</ScriptBlock></ListItem>
+              <ListItem><PropertyName>DocUrl</PropertyName><ItemSelectionCondition><ScriptBlock>$_.DocUrl</ScriptBlock></ItemSelectionCondition></ListItem>
+              <ListItem><PropertyName>Evidence</PropertyName></ListItem>
+            </ListItems>
+          </ListEntry>
+        </ListEntries>
+      </ListControl>
+    </View>
+    <View>
+      <Name>PRDoctor.RuleTestResult.Table</Name>
+      <ViewSelectedBy><TypeName>PRDoctor.RuleTestResult</TypeName></ViewSelectedBy>
+      <TableControl>
+        <TableHeaders>
+          <TableColumnHeader><Label>RuleId</Label></TableColumnHeader>
+          <TableColumnHeader><Label>Source</Label><Width>9</Width></TableColumnHeader>
+          <TableColumnHeader><Label>Examples</Label><Width>8</Width><Alignment>Right</Alignment></TableColumnHeader>
+          <TableColumnHeader><Label>Matched</Label><Width>7</Width><Alignment>Right</Alignment></TableColumnHeader>
+          <TableColumnHeader><Label>Precision</Label><Width>9</Width><Alignment>Right</Alignment></TableColumnHeader>
+          <TableColumnHeader><Label>Recall</Label><Width>6</Width><Alignment>Right</Alignment></TableColumnHeader>
+        </TableHeaders>
+        <TableRowEntries>
+          <TableRowEntry>
+            <TableColumnItems>
+              <TableColumnItem><PropertyName>RuleId</PropertyName></TableColumnItem>
+              <TableColumnItem><PropertyName>Source</PropertyName></TableColumnItem>
+              <TableColumnItem><PropertyName>Examples</PropertyName></TableColumnItem>
+              <TableColumnItem><PropertyName>Matched</PropertyName></TableColumnItem>
+              <TableColumnItem><PropertyName>Precision</PropertyName></TableColumnItem>
+              <TableColumnItem><PropertyName>Recall</PropertyName></TableColumnItem>
+            </TableColumnItems>
+          </TableRowEntry>
+        </TableRowEntries>
+      </TableControl>
+    </View>
+  </ViewDefinitions>
+</Configuration>

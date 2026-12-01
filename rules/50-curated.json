@@ -1,0 +1,309 @@
+[
+  {
+    "id": "infra-github-api-rate-limit",
+    "category": "Infrastructure",
+    "layer": "CheckFailure",
+    "priority": 100,
+    "title": "GitHub API rate limit hit inside the workflow",
+    "match": {
+      "scope": "anchor",
+      "logRegex": "RATE-LIMITED|API rate limit (?:already )?exceeded|GitHub API quota exhausted|rate limited and the reset is|INFRA rate-limit|secondary rate limit"
+    },
+    "diagnosis": "Check '{check}' could not reach a verdict: the workflow's GitHub API quota was exhausted. This is infrastructure, not a problem in the PR's code.",
+    "fix": [
+      "Do not change code for this failure.",
+      "Wait until the rate limit resets (the log line names the reset time; 'gh api rate_limit' shows it for your own token).",
+      "Then rerun only the failed jobs."
+    ],
+    "fixCommands": [
+      "gh api rate_limit --jq '.resources.core'",
+      "gh run rerun {runId} --failed --repo {repo}"
+    ],
+    "fixCost": 0,
+    "flakyLikelihood": 0.9,
+    "confidence": "High",
+    "source": "manual",
+    "examples": [],
+    "hits": 0
+  },
+  {
+    "id": "infra-network-transient",
+    "category": "Network",
+    "layer": "CheckFailure",
+    "priority": 40,
+    "title": "Transient network or registry failure",
+    "match": {
+      "scope": "anchor",
+      "logRegex": "ETIMEDOUT|ECONNRESET|EAI_AGAIN|socket hang up|(?:502|503|504) (?:Bad Gateway|Service Unavailable|Gateway Time-?out)|TLS handshake timeout|Could not resolve host|The runner has received a shutdown signal|lost communication with the server"
+    },
+    "diagnosis": "Check '{check}' failed on a network or runner fault ({0}), not on the PR's code.",
+    "fix": [
+      "Rerun the failed jobs.",
+      "If it fails the same way twice, check https://www.githubstatus.com and the status page of the registry or service named in the log."
+    ],
+    "fixCommands": [
+      "gh run rerun {runId} --failed --repo {repo}"
+    ],
+    "fixCost": 0,
+    "flakyLikelihood": 0.8,
+    "confidence": "Medium",
+    "source": "manual",
+    "examples": [],
+    "hits": 0
+  },
+  {
+    "id": "gate-consult-hold-label",
+    "category": "ReviewGate",
+    "layer": "CheckFailure",
+    "priority": 90,
+    "title": "A consult hold is outstanding (label 'consult-hold')",
+    "match": {
+      "checkName": "^consult-hold-guard$",
+      "logRegex": "carries the 'consult-hold' label|consult-hold present"
+    },
+    "diagnosis": "The PR carries the 'consult-hold' label: a mandatory consult or review hold is outstanding, so the merge is blocked.",
+    "fix": [
+      "Find out who placed the hold and what they are waiting for (the hold is usually explained in a PR comment).",
+      "Complete the consult. The person who owns the hold removes the label; the guard re-evaluates on the label event.",
+      "Do not push code to clear this check: it does not depend on the code."
+    ],
+    "fixCommands": [
+      "gh pr view {pr} --repo {repo} --json labels,comments --jq '.labels[].name, (.comments[-3:][] | .author.login + \": \" + .body[0:200])'",
+      "gh pr edit {pr} --repo {repo} --remove-label consult-hold   # only the hold's owner, once the consult is done"
+    ],
+    "fixCost": 2,
+    "flakyLikelihood": 0.0,
+    "confidence": "High",
+    "source": "manual",
+    "examples": [],
+    "hits": 0
+  },
+  {
+    "id": "gate-t1-changes-requested",
+    "category": "ReviewGate",
+    "layer": "CheckFailure",
+    "priority": 90,
+    "title": "A reviewer's changes-request is outstanding",
+    "match": {
+      "logRegex": "(?:outstanding changes-request from|changes-request outstanding from)\\s+`?(?<who>[A-Za-z][\\w -]*?)`?\\s*[(.,]"
+    },
+    "diagnosis": "The approval gate is blocked: reviewer role '{who}' has an outstanding changes-request on this PR.",
+    "fix": [
+      "Read the changes-requested review from '{who}' and make the changes it asks for.",
+      "Push the fix, then ask '{who}' to review again. The gate passes only after that reviewer approves the new head commit."
+    ],
+    "fixCommands": [
+      "gh pr view {pr} --repo {repo} --json reviews --jq '.reviews[] | select(.state==\"CHANGES_REQUESTED\") | .author.login + \": \" + .body'"
+    ],
+    "fixCost": 3,
+    "flakyLikelihood": 0.0,
+    "confidence": "High",
+    "source": "manual",
+    "examples": [],
+    "hits": 0,
+    "additive": true
+  },
+  {
+    "id": "gate-t1-approval-missing",
+    "category": "ReviewGate",
+    "layer": "CheckFailure",
+    "priority": 85,
+    "title": "No approval at the head commit from a required reviewer role: {roles}",
+    "match": {
+      "logRegex": "no reviewer-App approval review at (?<sha>[0-9a-f]{7,40}) from an? (?<tier>T\\d) reviewer role \\((?<roles>[^)]+)\\)"
+    },
+    "diagnosis": "The approval gate is blocked: this is treated as a {tier} PR, and there is no approving review at head commit {sha} from a {tier} reviewer role. The required reviewer roles are: {roles}.",
+    "fix": [
+      "Ask one of these reviewer roles to review and approve commit {sha}: {roles}. The branch owner's own role does not count.",
+      "An approval of an earlier commit does not count: it must be at the current head.",
+      "Do not push code to clear this check. A new push moves the head and needs a new approval."
+    ],
+    "fixCommands": [
+      "gh pr view {pr} --repo {repo} --json reviews,headRefOid --jq '.headRefOid, (.reviews[] | .state + \" \" + .author.login + \" \" + .commit.oid[0:9])'"
+    ],
+    "fixCost": 2,
+    "flakyLikelihood": 0.0,
+    "confidence": "High",
+    "source": "manual",
+    "examples": [],
+    "hits": 0,
+    "additive": true
+  },
+  {
+    "id": "aggregate-ci-gate",
+    "category": "Aggregate",
+    "layer": "CheckFailure",
+    "role": "Aggregate",
+    "priority": 80,
+    "title": "ci-gate reports that another job failed",
+    "match": {
+      "checkName": "^ci-gate$",
+      "logRegex": "ci-gate: (?:a gated job did not pass|FAILING)"
+    },
+    "diagnosis": "ci-gate only summarises the other CI jobs. It is red because a job it gates failed or was cancelled.",
+    "fix": [
+      "Fix the root-cause job. ci-gate goes green with it.",
+      "If no other job is red, a gated job was cancelled (a newer push superseded the run): rerun the workflow."
+    ],
+    "fixCommands": [
+      "gh run rerun {runId} --failed --repo {repo}"
+    ],
+    "fixCost": 0,
+    "flakyLikelihood": 0.0,
+    "confidence": "High",
+    "source": "manual",
+    "examples": [],
+    "hits": 0
+  },
+  {
+    "id": "aggregate-t1-approval-guard",
+    "category": "Aggregate",
+    "layer": "CheckFailure",
+    "role": "Aggregate",
+    "priority": 80,
+    "title": "t1-approval-guard repeats the verdict of the approval gate",
+    "match": {
+      "checkName": "^t1-approval-guard$",
+      "logRegex": "t1-approval-guard: FAILING"
+    },
+    "diagnosis": "This job repeats the verdict of the approval evaluation ('evaluate' / 'merge-approval'). It is red because that evaluation is red.",
+    "fix": [
+      "Resolve the approval gate finding. This job follows it."
+    ],
+    "fixCommands": [],
+    "fixCost": 0,
+    "flakyLikelihood": 0.0,
+    "confidence": "High",
+    "source": "manual",
+    "examples": [],
+    "hits": 0
+  },
+  {
+    "id": "aggregate-coverage-missing-shard",
+    "category": "Aggregate",
+    "layer": "CheckFailure",
+    "role": "Aggregate",
+    "priority": 80,
+    "title": "Coverage merge is missing a test shard's report",
+    "match": {
+      "logRegex": "expected (?<want>\\d+) vitest shard blobs, found (?<got>\\d+)"
+    },
+    "diagnosis": "The coverage job found {got} of {want} shard reports: a test shard failed to produce its report. The shard's own failure is the root cause.",
+    "fix": [
+      "Fix or rerun the failed test-electron-vitest shard. The coverage job follows it."
+    ],
+    "fixCommands": [
+      "gh run rerun {runId} --failed --repo {repo}"
+    ],
+    "fixCost": 0,
+    "flakyLikelihood": 0.0,
+    "confidence": "High",
+    "source": "manual",
+    "examples": [],
+    "hits": 0
+  },
+  {
+    "id": "security-codeql-new-alerts",
+    "category": "Security",
+    "layer": "CheckFailure",
+    "priority": 70,
+    "title": "CodeQL found new alerts in this PR",
+    "match": {
+      "checkName": "^CodeQL",
+      "logRegex": "(?<n>\\d+) new alerts? including (?<detail>[^\\n]+)"
+    },
+    "diagnosis": "CodeQL found {n} new alert(s) introduced by this PR, including {detail}.",
+    "fix": [
+      "Open each alert (PR page, 'Checks' tab, or the review comments from github-advanced-security) and read the data-flow path.",
+      "Fix the code. If an alert is a false positive, dismiss it with a reason; do not leave it open."
+    ],
+    "fixCommands": [
+      "gh api \"repos/{repo}/code-scanning/alerts?ref=refs/pull/{pr}/head&state=open\" --jq '.[] | \"\\(.rule.id) \\(.most_recent_instance.location.path):\\(.most_recent_instance.location.start_line) \\(.html_url)\"'"
+    ],
+    "docUrl": "https://docs.github.com/en/code-security/code-scanning/managing-code-scanning-alerts/triaging-code-scanning-alerts-in-pull-requests",
+    "fixCost": 3,
+    "flakyLikelihood": 0.0,
+    "confidence": "High",
+    "source": "manual",
+    "examples": [],
+    "hits": 0
+  },
+  {
+    "id": "platform-fork-secrets-unavailable",
+    "category": "Infrastructure",
+    "layer": "CheckFailure",
+    "priority": 60,
+    "title": "Secrets are not available to a fork pull request",
+    "match": {
+      "condition": "ForkPullRequest",
+      "logRegex": "Input required and not supplied: \\S*(?:token|key|secret)|secret \\S+ (?:is )?(?:not set|empty|missing)|Bad credentials|Resource not accessible by integration"
+    },
+    "diagnosis": "This PR comes from a fork, and the job needs a secret or a write token. GitHub does not pass secrets to workflows triggered by fork PRs.",
+    "fix": [
+      "A maintainer can push the branch to the base repository and open the PR from there, or",
+      "the workflow can skip the secret-dependent step for fork PRs (if: github.event.pull_request.head.repo.full_name == github.repository)."
+    ],
+    "fixCommands": [
+      "gh pr checkout {pr} --repo {repo}",
+      "git push origin HEAD:{headRef}"
+    ],
+    "docUrl": "https://docs.github.com/en/actions/security-for-github-actions/security-guides/using-secrets-in-github-actions#using-secrets-in-a-workflow",
+    "fixCost": 2,
+    "flakyLikelihood": 0.0,
+    "confidence": "Medium",
+    "source": "manual",
+    "examples": [],
+    "hits": 0
+  },
+  {
+    "id": "gate-approval-missing-generic",
+    "category": "ReviewGate",
+    "layer": "CheckFailure",
+    "priority": 60,
+    "title": "No approval from a required reviewer at the head commit",
+    "match": {
+      "logRegex": "no reviewer-App approval review (?:at (?<sha>[0-9a-f]{7,40})|seen at this head)"
+    },
+    "diagnosis": "The approval gate is blocked: there is no approving review at the head commit from a required reviewer. The log does not name the required roles.",
+    "fix": [
+      "Request a review from a required reviewer. An approval of an earlier commit does not count: it must be at the current head.",
+      "Do not push code to clear this check. A new push moves the head and needs a new approval."
+    ],
+    "fixCommands": [
+      "gh pr view {pr} --repo {repo} --json reviews,headRefOid --jq '.headRefOid, (.reviews[] | .state + \" \" + .author.login + \" \" + .commit.oid[0:9])'"
+    ],
+    "fixCost": 2,
+    "flakyLikelihood": 0.0,
+    "confidence": "High",
+    "source": "manual",
+    "examples": [],
+    "hits": 0,
+    "additive": false
+  },
+  {
+    "id": "gate-tier-declaration",
+    "category": "ReviewGate",
+    "layer": "CheckFailure",
+    "priority": 85,
+    "additive": true,
+    "title": "The PR declares the wrong tier: {why}",
+    "match": {
+      "logRegex": "tier-honesty: FAIL, (?<why>[^\\n\\r]+)"
+    },
+    "diagnosis": "The tier-honesty gate failed: {why}.",
+    "fix": [
+      "Edit the PR description so its 'Tier:' line declares the tier the gate asks for. The gate re-evaluates when the description changes.",
+      "A higher tier can require more reviewer roles: check the approval finding after the tier is corrected."
+    ],
+    "fixCommands": [
+      "gh pr view {pr} --repo {repo} --json body --jq .body",
+      "gh pr edit {pr} --repo {repo} --body-file <edited-description.md>"
+    ],
+    "fixCost": 2,
+    "flakyLikelihood": 0.0,
+    "confidence": "High",
+    "source": "manual",
+    "examples": [],
+    "hits": 0
+  }
+]

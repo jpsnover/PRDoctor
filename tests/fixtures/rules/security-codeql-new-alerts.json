@@ -1,0 +1,7 @@
+{
+  "ruleId": "security-codeql-new-alerts",
+  "source": "AI-Rosetta-Stone/ai-triad-research#5659",
+  "jobId": 140705985687,
+  "check": "CodeQL",
+  "log": "1 new alert including 1 high severity security vulnerability\n### New alerts in code changed by this pull request\n\nSecurity Alerts:\n * 1 high\n\n\nSee annotations below for details.\n\n[View all branch alerts](/AI-Rosetta-Stone/ai-triad-research/security/code-scanning?query=pr%3A5659+tool%3ACodeQL+is%3Aopen)."
+}

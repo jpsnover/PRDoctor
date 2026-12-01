@@ -1,0 +1,82 @@
+[
+  {
+    "id": "platform-github-outage-stalled-runs",
+    "category": "Infrastructure",
+    "layer": "Platform",
+    "match": {
+      "condition": "StalledRunsAcrossPullRequests",
+      "note": "True when workflow runs are queued or stalled for more than 15 minutes on this PR and on other open PRs whose workflows are valid."
+    },
+    "diagnosis": "Workflow runs are queued or stalled across several PRs with valid workflows. This is a GitHub platform problem, not a problem in the code.",
+    "fix": [
+      "Check https://www.githubstatus.com/api/v2/summary.json (Actions, Pull Requests, Webhooks components) before diagnosing the code.",
+      "If an incident is open: wait for it to resolve. Do NOT push empty commits to retrigger; they pile more runs onto the queue.",
+      "After the incident closes: cancel the runs that are still queued, then requeue them."
+    ],
+    "fixCommands": [
+      "Invoke-RestMethod https://www.githubstatus.com/api/v2/summary.json | Select-Object -ExpandProperty incidents",
+      "gh run list --repo {repo} --branch {headRef} --status queued --json databaseId --jq '.[].databaseId' | ForEach-Object { gh run cancel $_ --repo {repo} }",
+      "gh run rerun {runId} --repo {repo}"
+    ],
+    "autofix": null,
+    "docUrl": "https://www.githubstatus.com/",
+    "flakyLikelihood": 1.0,
+    "source": "seed",
+    "examples": [],
+    "hits": 0
+  },
+  {
+    "id": "dependabot-pnpm-transitive-security-update",
+    "category": "Dependency",
+    "layer": "CheckFailure",
+    "match": {
+      "logRegex": "(Dependabot (cannot|can't|could not) update .+ to a non-vulnerable version)|(security_update_not_possible)|(transitive_update_not_possible)",
+      "files": "**/pnpm-lock.yaml"
+    },
+    "diagnosis": "Dependabot cannot produce a security update for a pnpm transitive dependency. This is a known Dependabot limitation: the update hangs or no PR is ever opened.",
+    "fix": [
+      "Do not wait for Dependabot. Pin the vulnerable transitive package yourself with a scoped override.",
+      "pnpm 11 and later: add the override under 'overrides:' in pnpm-workspace.yaml. Earlier pnpm: add it under 'pnpm.overrides' in the root package.json.",
+      "Scope the override to the vulnerable range (for example \"pkg@<1.2.3\": \">=1.2.3\") so it stops applying once the parent package catches up.",
+      "Run 'pnpm install' to regenerate pnpm-lock.yaml, commit both files, and confirm with 'pnpm audit'."
+    ],
+    "fixCommands": [
+      "pnpm why <package>",
+      "pnpm install",
+      "pnpm audit"
+    ],
+    "autofix": null,
+    "docUrl": "https://pnpm.io/settings#overrides",
+    "flakyLikelihood": 0.0,
+    "source": "seed",
+    "examples": [],
+    "hits": 0
+  },
+  {
+    "id": "ci-fanout-needs-concurrency-cancel",
+    "category": "CIConfiguration",
+    "layer": "Platform",
+    "match": {
+      "condition": "HighPushFrequencyLargeFanout",
+      "note": "True when the PR had several pushes in a short window, each push started a large number of jobs, and superseded runs were left to finish."
+    },
+    "diagnosis": "Frequent pushes combined with a large CI fan-out are filling the runner queue with runs for commits that are already superseded.",
+    "fix": [
+      "Add a concurrency block to each PR-triggered workflow so a new push cancels the runs of the previous push.",
+      "Use a group keyed on the workflow and the PR (or ref), with cancel-in-progress: true.",
+      "Do not cancel in progress on the default branch or in merge_group runs; restrict the cancel to pull_request events."
+    ],
+    "fixCommands": [
+      "# add to .github/workflows/<workflow>.yml:",
+      "# concurrency:",
+      "#   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}",
+      "#   cancel-in-progress: ${{ github.event_name == 'pull_request' }}"
+    ],
+    "autofix": null,
+    "docUrl": "https://docs.github.com/en/actions/writing-workflows/choosing-what-your-workflow-does/control-the-concurrency-of-workflows-and-jobs",
+    "flakyLikelihood": 0.0,
+    "source": "seed",
+    "examples": [],
+    "hits": 0
+  }
+]

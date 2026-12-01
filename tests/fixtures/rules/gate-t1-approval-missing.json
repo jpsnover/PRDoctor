@@ -1,0 +1,7 @@
+{
+  "ruleId": "gate-t1-approval-missing",
+  "source": "AI-Rosetta-Stone/ai-triad-research#5672",
+  "jobId": 141796048100,
+  "check": "merge-approval",
+  "log": "merge-approval: BLOCKED #5672 (A,B)\nHead cb74b16f5edd2ad24f25a0f0087ba5962094002f of #5672.\nInstallation scope: OK, installed on AI-Rosetta-Stone/ai-triad-research only\n\n#5672 at cb74b16f5: FAIL\n  A gate-files: FAIL, changes .github/actions/install-trivy/action.yml, .github/workflows/base-image.yml, .github/workflows/check-base-pin-drift.yml, .github/workflows/ci.yml, .github/workflows/deployed-image-scan.yml; needs a reviewer-App APPROVED review at cb74b16f5 starting \"Approved (Tech Lead):\" or \"Approved (Security):\", from a role other than the branch owner's\n  B t1-approval: FAIL, T2, no reviewer-App approval review at cb74b16f5 from a T1 reviewer role (Quality, Tech Lead, Security) other than the branch owner's; no reviewer-App approval review seen at this head (no-post-push-approval)\n  C tier-honesty: PASS, declared T2; no path in the change needs a higher tier\n  D design-gate: PASS, no user-facing files changed"
+}

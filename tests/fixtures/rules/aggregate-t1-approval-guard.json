@@ -1,0 +1,7 @@
+{
+  "ruleId": "aggregate-t1-approval-guard",
+  "source": "AI-Rosetta-Stone/ai-triad-research#5655",
+  "jobId": 140657375187,
+  "check": "t1-approval-guard",
+  "log": "t1-approval-guard: FAILING\nT1 PR #5655 has an outstanding changes-request from `(unparseable)` (2026-11-27T17:41:15Z)."
+}

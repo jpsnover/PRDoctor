@@ -1,0 +1,63 @@
+[
+  {
+    "tool": "PSScriptAnalyzer",
+    "kind": "LintRule",
+    "regex": "\\b(?<id>PS(?:Avoid|Use|Provide|Place|Possible|Review|Misleading|Reserved|Shoul|DSC|Align|Missing)[A-Za-z]+)\\b",
+    "docUrl": "https://learn.microsoft.com/powershell/utility-modules/psscriptanalyzer/rules/{idNoPrefix}",
+    "autofix": "Invoke-ScriptAnalyzer -Path <file> -IncludeRule {id} -Fix",
+    "hint": "PSScriptAnalyzer rule {id} was violated."
+  },
+  {
+    "tool": "ESLint",
+    "kind": "LintRule",
+    "regex": "^\\s*\\d+:\\d+\\s+error\\s+.+?\\s{2,}(?<id>(?:@[\\w-]+/)?[a-z][\\w-]*(?:/[\\w-]+)?)\\s*$",
+    "docUrl": "https://eslint.org/docs/latest/rules/{id}",
+    "autofix": "npx eslint --fix <file>",
+    "hint": "ESLint rule {id} was violated. Plugin rules (with a '/' in the name) are documented by their plugin, not on eslint.org."
+  },
+  {
+    "tool": "TypeScript",
+    "kind": "CompilerError",
+    "regex": "(?:(?<file>[\\w./\\\\-]+\\.[cm]?tsx?)[(:]\\d+[,:]\\d+\\)?:?\\s*-?\\s*)?error\\s+(?<id>TS\\d{3,5})\\b",
+    "hint": "TypeScript compiler error {id} in {file}. Reproduce with 'npx tsc --noEmit'."
+  },
+  {
+    "tool": "C# compiler",
+    "kind": "CompilerError",
+    "regex": "\\berror\\s+(?<id>CS\\d{4})\\b",
+    "docUrl": "https://learn.microsoft.com/dotnet/csharp/language-reference/compiler-messages/{idLower}",
+    "hint": "C# compiler error {id}."
+  },
+  {
+    "tool": "NuGet",
+    "kind": "RestoreError",
+    "regex": "\\berror\\s+(?<id>NU\\d{4})\\b",
+    "docUrl": "https://learn.microsoft.com/nuget/reference/errors-and-warnings/{idLower}",
+    "hint": "NuGet restore error {id}."
+  },
+  {
+    "tool": "CodeQL",
+    "kind": "QueryId",
+    "regex": "\\b(?<id>(?:js|py|cs|java|go|rb|cpp|swift|actions)/[a-z][a-z0-9-]{3,})\\b(?=.*(?:alert|CodeQL|query|rule))",
+    "docUrl": "https://codeql.github.com/codeql-query-help/",
+    "hint": "CodeQL query {id} raised an alert. Open the alert on the PR's Security tab for the data-flow path."
+  },
+  {
+    "tool": "Pester",
+    "kind": "TestName",
+    "regex": "^\\s*\\[-\\]\\s+(?<id>.+?)\\s+\\d+(?:\\.\\d+)?\\s?m?s\\b.*$",
+    "hint": "Pester test failed: {id}. Reproduce with: Invoke-Pester -FullNameFilter '*<part of the test name>*'."
+  },
+  {
+    "tool": "Vitest/Jest",
+    "kind": "TestName",
+    "regex": "^\\s*(?:FAIL|\\u00D7|\\u2717)\\s+(?<id>\\S.*?)(?:\\s+\\d+\\s?ms)?\\s*$",
+    "hint": "Test failed: {id}. Reproduce with: npx vitest run -t '<test name>'."
+  },
+  {
+    "tool": "pytest",
+    "kind": "TestName",
+    "regex": "^FAILED\\s+(?<id>\\S+::\\S+)",
+    "hint": "pytest test failed: {id}. Reproduce with: pytest '{id}'."
+  }
+]
