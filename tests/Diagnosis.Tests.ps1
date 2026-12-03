@@ -172,8 +172,8 @@ Describe 'startup_failure: GitHub''s pull_request_target Actions-policy block (t
     BeforeAll {
         $script:PolicyFixture = Get-Content (Join-Path $PSScriptRoot 'fixtures' 'startup-policy' 'run-47022184572.json') -Raw | ConvertFrom-Json
         function Get-StartupRun {
-            param([string]$Annotation, [string]$Status = 'Read', [switch]$NoAnnotationFields)
-            $run = [ordered]@{ State = 'StartupFailure'; RunId = 47022184572; Name = 'tier-check'; Event = 'pull_request_target'; Status = 'completed'; AgeMinutes = 5; Url = ''; Path = '.github/workflows/tier-check.yml' }
+            param([string]$Annotation, [string]$Status = 'Read', [switch]$NoAnnotationFields, [string]$EventName = 'pull_request_target')
+            $run = [ordered]@{ State = 'StartupFailure'; RunId = 47022184572; Name = 'tier-check'; Event = $EventName; Status = 'completed'; AgeMinutes = 5; Url = ''; Path = '.github/workflows/tier-check.yml' }
             if (-not $NoAnnotationFields) { $run.Annotation = $Annotation; $run.AnnotationStatus = $Status }
             [pscustomobject]$run
         }
@@ -212,11 +212,31 @@ Describe 'startup_failure: GitHub''s pull_request_target Actions-policy block (t
         $d.Findings.RuleId | Should -Not -Contain 'platform-pull-request-target-policy'
         ($d.Findings | Where-Object RuleId -EQ 'platform-startup-failure').FixSteps | Should -Contain 'Fix the workflow file and push.'
     }
-    It 'an unreadable annotation keeps the old rule (the WARN is raised at collection, see below)' {
-        $data = Get-TestData -Data @{ HiddenRuns = @(Get-StartupRun -Annotation '' -Status 'Unavailable: GitHub returned no check run for check suite 1') }
+    It 'an unreadable annotation on a pull_request_target run keeps the old rule and adds a FIRST step that says how to check, without naming the policy as the cause (Lead, t/1071)' {
+        $data = Get-TestData -Data @{ Repo = 'AI-Rosetta-Stone/ai-triad-research'; HiddenRuns = @(Get-StartupRun -Annotation '' -Status 'Unavailable: GitHub returned no check run for check suite 1') }
         $d = Invoke-TestDiagnosis $data
         $d.Findings.RuleId | Should -Contain 'platform-startup-failure'
         $d.Findings.RuleId | Should -Not -Contain 'platform-pull-request-target-policy'
+        $f = $d.Findings | Where-Object RuleId -EQ 'platform-startup-failure'
+        $f.FixSteps[0] | Should -Match 'Read the red banner'
+        $f.FixSteps[0] | Should -Match "If it says 'GitHub restricts pull_request_target on public repositories by default'"
+        $f.FixSteps[0] | Should -Match "'Allow pull_request_target - ai-triad-research'"
+        $f.FixSteps[0] | Should -Match 'do not edit the YAML'
+        $f.FixSteps | Should -Contain 'Fix the workflow file and push.'
+        $f.Title | Should -Not -Match 'policy'
+        $f.Evidence | Should -Not -Match 'policy'
+    }
+    It 'an unreadable annotation on a pull_request run gets the old steps only (no check step)' {
+        $data = Get-TestData -Data @{ HiddenRuns = @(Get-StartupRun -Annotation '' -Status 'Unavailable: GitHub returned no check run for check suite 1' -EventName 'pull_request') }
+        $f = (Invoke-TestDiagnosis $data).Findings | Where-Object RuleId -EQ 'platform-startup-failure'
+        $f.FixSteps.Count | Should -Be 3
+        ($f.FixSteps -join "`n") | Should -Not -Match 'red banner|pull_request_target'
+    }
+    It 'a READ non-policy annotation, or an old cache record, on a pull_request_target run gets no check step either' {
+        $read = Get-TestData -Data @{ HiddenRuns = @(Get-StartupRun -Annotation 'Invalid workflow file: x.yml#L1' -Status 'Read') }
+        ((Invoke-TestDiagnosis $read).Findings | Where-Object RuleId -EQ 'platform-startup-failure').FixSteps.Count | Should -Be 3
+        $old = Get-TestData -Data @{ HiddenRuns = @(Get-StartupRun -NoAnnotationFields) }
+        ((Invoke-TestDiagnosis $old).Findings | Where-Object RuleId -EQ 'platform-startup-failure').FixSteps.Count | Should -Be 3
     }
     It 'a run record from an older cache (no Annotation field at all) keeps the old rule' {
         $data = Get-TestData -Data @{ HiddenRuns = @(Get-StartupRun -NoAnnotationFields) }

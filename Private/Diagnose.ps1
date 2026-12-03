@@ -230,12 +230,21 @@ function Get-PRDPlatformFinding {
             }
             continue
         }
+        # t/1062 (Lead's decision, t/1071): when the annotation could not be read AND the event is pull_request_target, PRDoctor cannot
+        # tell a policy block from an invalid file, so it does not name the policy as the cause; it adds a first step that says how to
+        # check. Any other event, or a readable non-policy annotation, gets the old steps only.
+        $checkFirst = @()
+        $annStatus = if ($run.PSObject.Properties['AnnotationStatus']) { [string]$run.AnnotationStatus } else { '' }
+        if ($annStatus -like 'Unavailable*' -and [string]$run.Event -eq 'pull_request_target') {
+            $policyName = "Allow pull_request_target - $(([string]$Data.Repo -split '/')[-1])"
+            $checkFirst = @("Read the red banner at the top of the run page first (PRDoctor could not read it). If it says 'GitHub restricts pull_request_target on public repositories by default', the cause is the organisation Actions policy '$policyName', which an organisation admin must extend to this workflow: do not edit the YAML.")
+        }
         ConvertTo-PRDFinding @{
             Severity = 'Blocking'; Category = 'CIConfiguration'; Layer = 'Platform'; RuleId = 'platform-startup-failure'
             Title = "Workflow '$($run.Name)' failed to start (startup_failure)"
             Evidence = "Run $($run.RunId) ($($run.Path)) ended with startup_failure. No job ran, so the PR page shows no failed check for it."
             Confidence = 'High'; FixCost = 3
-            FixSteps = @(
+            FixSteps = $checkFirst + @(
                 "The workflow file $($run.Path) is invalid, or it calls a reusable workflow or action that cannot be resolved."
                 'Open the run page: the annotation at the top names the line. Common causes: YAML syntax, an unknown key, a "uses:" reference to a missing ref, or secrets passed to a reusable workflow that does not declare them.'
                 'Fix the workflow file and push.'
