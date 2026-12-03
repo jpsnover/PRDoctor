@@ -1,0 +1,16 @@
+{
+  "_note": "QUOTED, not fetched. Run 47022184572 (tier-check, event pull_request_target, startup_failure, 2026-12-03T02:44:57Z, AI-Rosetta-Stone/ai-triad-research, PR 5840, check_suite_id 127175154383). The GitHub API returns NO annotation for it: GET check-suites/127175154383/check-runs is an empty list (checked 2026-12-03 with gh api and with GraphQL checkSuite.checkRuns: totalCount 0), so the text below is the annotation as shown on the run page and given verbatim in t/1062 / t/1071; it was not read from the API. Nothing in it is secret.",
+  "quoted": true,
+  "run": {
+    "id": 47022184572,
+    "name": "tier-check",
+    "event": "pull_request_target",
+    "status": "completed",
+    "conclusion": "startup_failure",
+    "path": ".github/workflows/tier-check.yml",
+    "created_at": "2026-12-03T02:44:57Z",
+    "check_suite_id": 127175154383,
+    "html_url": "https://github.com/AI-Rosetta-Stone/ai-triad-research/actions/runs/47022184572"
+  },
+  "annotation": "GitHub restricts pull_request_target on public repositories by default. To allow the event trigger, configure an Actions policy."
+}

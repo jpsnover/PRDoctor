@@ -168,6 +168,95 @@ Describe 'Layer 1: platform' {
     }
 }
 
+Describe 'startup_failure: GitHub''s pull_request_target Actions-policy block (t/1062)' {
+    BeforeAll {
+        $script:PolicyFixture = Get-Content (Join-Path $PSScriptRoot 'fixtures' 'startup-policy' 'run-47022184572.json') -Raw | ConvertFrom-Json
+        function Get-StartupRun {
+            param([string]$Annotation, [string]$Status = 'Read', [switch]$NoAnnotationFields)
+            $run = [ordered]@{ State = 'StartupFailure'; RunId = 47022184572; Name = 'tier-check'; Event = 'pull_request_target'; Status = 'completed'; AgeMinutes = 5; Url = ''; Path = '.github/workflows/tier-check.yml' }
+            if (-not $NoAnnotationFields) { $run.Annotation = $Annotation; $run.AnnotationStatus = $Status }
+            [pscustomobject]$run
+        }
+    }
+
+    It 'the fixture is the quoted annotation of run 47022184572, marked as quoted because the API returns none' {
+        $script:PolicyFixture.quoted | Should -BeTrue
+        $script:PolicyFixture.run.id | Should -Be 47022184572
+        $script:PolicyFixture.annotation | Should -Match 'restricts pull_request_target on public repositories by default'
+    }
+    It 'the policy annotation gives the new finding: it names the cause and the org-admin fix, and never says to edit the YAML' {
+        $data = Get-TestData -Data @{ HiddenRuns = @(Get-StartupRun -Annotation $script:PolicyFixture.annotation) }
+        $d = Invoke-TestDiagnosis $data
+        $d.Findings.RuleId | Should -Contain 'platform-pull-request-target-policy'
+        $d.Findings.RuleId | Should -Not -Contain 'platform-startup-failure'
+        $f = $d.Findings | Where-Object RuleId -EQ 'platform-pull-request-target-policy'
+        $f.Severity | Should -Be 'Blocking'
+        $f.Title | Should -Match "pull_request_target policy"
+        $f.Evidence | Should -Match 'restricts pull_request_target on public repositories'
+        $f.Evidence | Should -Match 'The workflow file is not the problem'
+        $steps = $f.FixSteps -join "`n"
+        $steps | Should -Match 'organisation admin'
+        $steps | Should -Match "Allow pull_request_target - r"
+        $steps | Should -Not -Match '(?i)fix the workflow file|is invalid|edit the (workflow|yaml)|yaml syntax'
+        ($f.FixCommands -join ' ') | Should -Not -Match 'rerun'
+    }
+    It 'the policy fix names the repository in the policy name (Allow pull_request_target - REPO)' {
+        $data = Get-TestData -Data @{ Repo = 'AI-Rosetta-Stone/ai-triad-research'; HiddenRuns = @(Get-StartupRun -Annotation $script:PolicyFixture.annotation) }
+        $f = (Invoke-TestDiagnosis $data).Findings | Where-Object RuleId -EQ 'platform-pull-request-target-policy'
+        ($f.FixSteps -join "`n") | Should -Match "'Allow pull_request_target - ai-triad-research'"
+    }
+    It 'a non-policy startup_failure (an invalid workflow file) keeps the old rule and its YAML advice unchanged' {
+        $data = Get-TestData -Data @{ HiddenRuns = @(Get-StartupRun -Annotation 'Invalid workflow file: .github/workflows/tier-check.yml#L249 - mapping values are not allowed here') }
+        $d = Invoke-TestDiagnosis $data
+        $d.Findings.RuleId | Should -Contain 'platform-startup-failure'
+        $d.Findings.RuleId | Should -Not -Contain 'platform-pull-request-target-policy'
+        ($d.Findings | Where-Object RuleId -EQ 'platform-startup-failure').FixSteps | Should -Contain 'Fix the workflow file and push.'
+    }
+    It 'an unreadable annotation keeps the old rule (the WARN is raised at collection, see below)' {
+        $data = Get-TestData -Data @{ HiddenRuns = @(Get-StartupRun -Annotation '' -Status 'Unavailable: GitHub returned no check run for check suite 1') }
+        $d = Invoke-TestDiagnosis $data
+        $d.Findings.RuleId | Should -Contain 'platform-startup-failure'
+        $d.Findings.RuleId | Should -Not -Contain 'platform-pull-request-target-policy'
+    }
+    It 'a run record from an older cache (no Annotation field at all) keeps the old rule' {
+        $data = Get-TestData -Data @{ HiddenRuns = @(Get-StartupRun -NoAnnotationFields) }
+        (Invoke-TestDiagnosis $data).Findings.RuleId | Should -Contain 'platform-startup-failure'
+    }
+
+    Context 'collection: Get-PRDStartupAnnotation' {
+        It 'reads the annotation text from the run''s check-suite check runs' {
+            $r = & $script:Module {
+                function Invoke-PRDApiPaged { param($Path, $Property, $MaxPages, $AllowStatus) , @([pscustomobject]@{ id = 9 }) }
+                function Invoke-PRDApi { param($Path, $AllowStatus) , @([pscustomobject]@{ title = 'Startup failure'; message = 'GitHub restricts pull_request_target on public repositories by default.' }) }
+                Get-PRDStartupAnnotation -Repo 'o/r' -Run ([pscustomobject]@{ id = 5; check_suite_id = 77 })
+            }
+            $r.Status | Should -Be 'Read'
+            $r.Text | Should -Match 'restricts pull_request_target'
+        }
+        It 'WARNs and reports Unavailable when the check suite has no check run (what GitHub returned for run 47022184572)' {
+            $r = & $script:Module {
+                function Invoke-PRDApiPaged { param($Path, $Property, $MaxPages, $AllowStatus) , @() }
+                Get-PRDStartupAnnotation -Repo 'o/r' -Run ([pscustomobject]@{ id = 5; check_suite_id = 77 }) -WarningVariable w -WarningAction SilentlyContinue
+                $w
+            }
+            $r[0].Status | Should -Match '^Unavailable: GitHub returned no check run for check suite 77'
+            "$($r[1])" | Should -Match 'could not read the annotation of startup_failure run 5'
+        }
+        It 'WARNs and reports Unavailable when the API call throws, and when the run has no check_suite_id' {
+            $r = & $script:Module {
+                function Invoke-PRDApiPaged { param($Path, $Property, $MaxPages, $AllowStatus) throw 'HTTP 502' }
+                $a = Get-PRDStartupAnnotation -Repo 'o/r' -Run ([pscustomobject]@{ id = 5; check_suite_id = 77 }) -WarningVariable w1 -WarningAction SilentlyContinue
+                $b = Get-PRDStartupAnnotation -Repo 'o/r' -Run ([pscustomobject]@{ id = 6 }) -WarningVariable w2 -WarningAction SilentlyContinue
+                @($a, $b, $w1, $w2)
+            }
+            $r[0].Status | Should -Match 'Unavailable: .*HTTP 502'
+            $r[1].Status | Should -Match 'no check_suite_id'
+            "$($r[2])" | Should -Match 'falling back to the generic startup-failure advice'
+            "$($r[3])" | Should -Match 'falling back to the generic startup-failure advice'
+        }
+    }
+}
+
 Describe 'Layer 2: merge state' {
     It 'DIRTY (real PR 5666): reports merge conflicts with real branch names in the commands' {
         $d = Invoke-TestDiagnosis (Get-GoldenData '5666-9007b73b6')

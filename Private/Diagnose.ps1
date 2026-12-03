@@ -209,6 +209,27 @@ function Get-PRDPlatformFinding {
     }
 
     foreach ($run in ($hidden | Where-Object State -EQ 'StartupFailure')) {
+        # t/1062: GitHub blocks pull_request_target on public repositories unless an Actions policy allows it. The run page's
+        # annotation says so; the workflow file is fine, so the generic "fix the YAML" advice below would send people the wrong way.
+        $annotation = if ($run.PSObject.Properties['Annotation']) { [string]$run.Annotation } else { '' }
+        if ($annotation -match 'restricts\s+pull_request_target\s+on\s+public\s+repositories') {
+            $repoName = ([string]$Data.Repo -split '/')[-1]
+            $policy = "Allow pull_request_target - $repoName"
+            ConvertTo-PRDFinding @{
+                Severity = 'Blocking'; Category = 'CIConfiguration'; Layer = 'Platform'; RuleId = 'platform-pull-request-target-policy'
+                Title = "Workflow '$($run.Name)' was blocked by GitHub's pull_request_target policy (startup_failure)"
+                Evidence = "Run $($run.RunId) ($($run.Path), event $($run.Event)) ended with startup_failure. Its annotation reads: $(($annotation -split "`n")[0].Trim()). No job ran, so the PR page shows no failed check for it. The workflow file is not the problem."
+                Confidence = 'High'; FixCost = 2
+                FixSteps = @(
+                    'GitHub restricts the pull_request_target event on public repositories by default, so every workflow that triggers on it fails to start until an Actions policy allows it. This is an organisation setting, not a defect in the workflow file.'
+                    "An organisation admin adds this workflow to the organisation Actions policy '$policy' (Organisation settings, Actions, Policies), and does the same for every other workflow that uses pull_request_target."
+                    'Then push a new commit so the event fires again (GitHub refuses to re-run a run that ended in startup_failure).'
+                )
+                FixCommands = @("gh run view $($run.RunId) --repo $($Data.Repo)")
+                DocUrl = 'https://docs.github.com/en/organizations/managing-organization-settings/disabling-or-limiting-github-actions-for-your-organization'
+            }
+            continue
+        }
         ConvertTo-PRDFinding @{
             Severity = 'Blocking'; Category = 'CIConfiguration'; Layer = 'Platform'; RuleId = 'platform-startup-failure'
             Title = "Workflow '$($run.Name)' failed to start (startup_failure)"

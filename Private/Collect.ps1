@@ -74,6 +74,42 @@ function Get-PRDCachedCall {
     return $value
 }
 
+function Get-PRDStartupAnnotation {
+    <#
+    .SYNOPSIS
+    Reads the annotation text GitHub attaches to a startup_failure run (the red banner on the run page).
+    .DESCRIPTION
+    The text is what tells an invalid workflow file from GitHub's pull_request_target Actions-policy block
+    (t/1062). It is read from the check runs of the run's check suite. GitHub does NOT always return one: for
+    run 47022184572 the check suite had no check run at all, so the API held no annotation. When it cannot be
+    read this WARNs, naming why, and returns Status 'Unavailable: ...' so the caller falls back to the generic
+    startup-failure advice. It never falls back silently.
+    .OUTPUTS
+    [pscustomobject] { Status = 'Read' | 'Unavailable: <why>'; Text }
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Repo, [Parameter(Mandatory)]$Run)
+    $unavailable = {
+        param([string]$Why)
+        Write-Warning "PRDoctor: could not read the annotation of startup_failure run $($Run.id) ($Why); falling back to the generic startup-failure advice."
+        [pscustomobject]@{ Status = "Unavailable: $Why"; Text = '' }
+    }
+    try {
+        $suite = if ($Run.PSObject.Properties['check_suite_id']) { $Run.check_suite_id } else { $null }
+        if (-not $suite) { return (& $unavailable 'the run record has no check_suite_id') }
+        $checkRuns = @(Invoke-PRDApiPaged -Path "repos/$Repo/check-suites/$suite/check-runs" -Property 'check_runs' -MaxPages 2 -AllowStatus 404, 403 | Where-Object { $_ })
+        if ($checkRuns.Count -eq 0) { return (& $unavailable "GitHub returned no check run for check suite $suite") }
+        $texts = @(foreach ($cr in $checkRuns) {
+                foreach ($a in @(Invoke-PRDApi -Path "repos/$Repo/check-runs/$($cr.id)/annotations" -AllowStatus 404, 403)) {
+                    if ($a) { (@($a.title, $a.message) | Where-Object { $_ }) -join ': ' }
+                }
+            })
+        if ($texts.Count -eq 0) { return (& $unavailable "its check run(s) carry no annotation") }
+        return [pscustomobject]@{ Status = 'Read'; Text = ($texts -join "`n") }
+    }
+    catch { return (& $unavailable $_.Exception.Message) }
+}
+
 function Get-PRDPullRequestData {
     <#
     .SYNOPSIS
@@ -158,6 +194,7 @@ function Get-PRDPullRequestData {
                     id = $_.id; name = $_.name; event = $_.event; status = $_.status; conclusion = $_.conclusion
                     run_attempt = $_.run_attempt; created_at = $_.created_at; updated_at = $_.updated_at
                     run_started_at = $_.run_started_at; html_url = $_.html_url; path = $_.path
+                    check_suite_id = $_.check_suite_id
                 }
             })
     }
@@ -265,7 +302,25 @@ function Get-PRDPullRequestData {
             elseif ($_.conclusion -eq 'startup_failure') { 'StartupFailure' }
             elseif ($_.status -in 'queued', 'waiting', 'pending', 'requested' -and $age -gt $QueuedMinutes) { 'QueuedTooLong' }
             else { $null }
-            if ($state) { [pscustomobject]@{ State = $state; RunId = $_.id; Name = $_.name; Event = $_.event; Status = $_.status; AgeMinutes = [int]$age; Url = $_.html_url; Path = $_.path } }
+            if ($state) {
+                # t/1062: a startup_failure's annotation tells a policy block from an invalid file.
+                $note = [pscustomobject]@{ Status = ''; Text = '' }
+                if ($state -eq 'StartupFailure') {
+                    $run = $_
+                    # Only a READ annotation is cached: an unavailable one is retried (and WARNs) on the next run, never replayed silently.
+                    $miss = @{}
+                    $note = Get-PRDCachedCall @call -Name "startup-annotation-$($run.id).json" -Fetch {
+                        $r = Get-PRDStartupAnnotation -Repo $Repo -Run $run
+                        if ($r.Status -eq 'Read') { $r } else { $miss.Value = $r; $null }
+                    }
+                    if (-not $note -and $miss.ContainsKey('Value')) { $note = $miss.Value }
+                    elseif (-not $note) {
+                        Write-Warning "PRDoctor: the annotation of startup_failure run $($run.id) is not in the cache; falling back to the generic startup-failure advice."
+                        $note = [pscustomobject]@{ Status = 'Unavailable: not in the cache'; Text = '' }
+                    }
+                }
+                [pscustomobject]@{ State = $state; RunId = $_.id; Name = $_.name; Event = $_.event; Status = $_.status; AgeMinutes = [int]$age; Url = $_.html_url; Path = $_.path; Annotation = [string]$note.Text; AnnotationStatus = [string]$note.Status }
+            }
         })
 
     $threads = @($pr.reviewThreads.nodes | Where-Object { $_ -and -not $_.isResolved } | ForEach-Object {
