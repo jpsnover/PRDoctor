@@ -488,6 +488,42 @@ Describe 'Get-PRDiagnosis command surface' {
     It 'rejects a bad -Repo with an example of a good one' {
         { Get-PRDiagnosis -Number 1 -Repo 'https://github.com/AI-Rosetta-Stone' } | Should -Throw -ExpectedMessage '*for example AI-Rosetta-Stone/ai-triad-research*'
     }
+    It 'does not require -Number, so it can diagnose a pull request list' {
+        $p = (Get-Command Get-PRDiagnosis).Parameters['Number'].Attributes | Where-Object { $_ -is [System.Management.Automation.ParameterAttribute] }
+        $p.Mandatory | Should -BeFalse
+    }
+    It 'uses the configured pull request list when no numbers and no -Repo are given' {
+        $env:PRDOCTOR_PULLS_URL = $null
+        $s = & $script:Module { Resolve-PRDPullsSource }
+        $s.Repo | Should -Be 'AI-Rosetta-Stone/ai-triad-research'
+        $s.Query | Should -BeNullOrEmpty
+    }
+    It 'lists the open pull requests of -Repo when it is given without numbers' {
+        (& $script:Module { Resolve-PRDPullsSource -Repo 'https://github.com/contoso/app' }).Repo | Should -Be 'contoso/app'
+    }
+    It 'parses a pull request list URL and its search' {
+        $s = & $script:Module { ConvertFrom-PRDPullsUrl -Value 'https://github.com/contoso/app/pulls?q=is%3Apr+is%3Aopen+label%3Abug' }
+        $s.Repo | Should -Be 'contoso/app'
+        $s.Query | Should -Be 'is:pr is:open label:bug'
+        (& $script:Module { ConvertFrom-PRDPullsUrl -Value 'https://github.com/contoso/app/pulls' }).Query | Should -BeNullOrEmpty
+    }
+    It 'accepts a pull request list URL in -Url' {
+        { Get-PRDiagnosis -Url 'https://github.com/contoso/app/pullsx' } | Should -Throw
+        $p = (Get-Command Get-PRDiagnosis).Parameters['Url'].Attributes | Where-Object { $_ -is [ValidatePattern] }
+        'https://github.com/contoso/app/pulls' | Should -Match $p.RegexPattern
+        'https://github.com/contoso/app/pulls?q=is:open' | Should -Match $p.RegexPattern
+    }
+    It 'lists open pull requests through the pulls endpoint, and a search through the search API' {
+        $paths = & $script:Module {
+            $script:seen = @()
+            Mock Invoke-PRDApiPaged { $script:seen += $Path; [pscustomobject]@{ number = 7 } }
+            Get-PRDPullRequestNumberList -Repo 'contoso/app' | Out-Null
+            Get-PRDPullRequestNumberList -Repo 'contoso/app' -Query 'is:open label:bug' | Out-Null
+            $script:seen
+        }
+        $paths[0] | Should -Be 'repos/contoso/app/pulls?state=open'
+        [uri]::UnescapeDataString($paths[1]) | Should -Be 'search/issues?q=repo:contoso/app is:pr is:open label:bug'
+    }
     It 'uses the configured default repository when -Repo is omitted' {
         & $script:Module { Resolve-PRDRepo } | Should -Be 'AI-Rosetta-Stone/ai-triad-research'
     }

@@ -28,7 +28,11 @@ function Get-PRDiagnosis {
     Raw API responses are cached under $env:TEMP/PRDoctor/<owner>__<repo>/<pr>/<sha>/.
 
     .PARAMETER Number
-    One or more pull request numbers. Accepts pipeline input by value and by property name.
+    One or more pull request numbers. Accepts pipeline input by value and by property name. When no
+    numbers are given, every pull request of a pull request list is diagnosed: the open pull requests of
+    -Repo when it is given; otherwise the list at the PRDOCTOR_PULLS_URL environment variable, then at
+    "defaultPullsUrl" in the module's config.json (https://github.com/AI-Rosetta-Stone/ai-triad-research/pulls),
+    then the open pull requests of the default repository.
 
     .PARAMETER Repo
     The repository in owner/name form, for example AI-Rosetta-Stone/ai-triad-research. A repository URL
@@ -37,7 +41,9 @@ function Get-PRDiagnosis {
     remote of the current git repository.
 
     .PARAMETER Url
-    A pull request URL, for example https://github.com/owner/name/pull/123.
+    A pull request URL, for example https://github.com/owner/name/pull/123, or a pull request list URL,
+    for example https://github.com/owner/name/pulls. A list URL diagnoses every open pull request; when
+    it carries a search (?q=...), every pull request that the search finds.
 
     .PARAMETER FromCache
     Diagnoses from the responses cached by an earlier run. Makes no GitHub API calls.
@@ -63,6 +69,17 @@ function Get-PRDiagnosis {
     Get-PRDiagnosis 5769
 
     Diagnoses one pull request of the default repository. The default view is one line per pull request.
+
+    .EXAMPLE
+    Get-PRDiagnosis | Where-Object { -not $_.Mergeable }
+
+    Diagnoses every pull request at the default list, https://github.com/AI-Rosetta-Stone/ai-triad-research/pulls,
+    and keeps the ones that cannot merge.
+
+    .EXAMPLE
+    Get-PRDiagnosis -Url 'https://github.com/contoso/app/pulls?q=is:pr+is:open+label:bug'
+
+    Diagnoses every pull request that a pull request list search finds.
 
     .EXAMPLE
     Get-PRDiagnosis 12 -Repo contoso/app
@@ -97,7 +114,7 @@ function Get-PRDiagnosis {
     [OutputType('PRDoctor.Diagnosis', ParameterSetName = 'Url')]
     [OutputType([string])]
     param(
-        [Parameter(Mandatory, Position = 0, ValueFromPipeline, ValueFromPipelineByPropertyName, ParameterSetName = 'Number')]
+        [Parameter(Position = 0, ValueFromPipeline, ValueFromPipelineByPropertyName, ParameterSetName = 'Number')]
         [ValidateRange(1, [int]::MaxValue)]
         [int[]]$Number,
 
@@ -107,7 +124,7 @@ function Get-PRDiagnosis {
         [string]$Repo,
 
         [Parameter(Mandatory, ParameterSetName = 'Url', ValueFromPipelineByPropertyName)]
-        [ValidatePattern('^https?://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/\d+')]
+        [ValidatePattern('^https?://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(pull/\d+|pulls/?(\?|#|$))')]
         [string]$Url,
 
         [switch]$FromCache,
@@ -139,7 +156,36 @@ function Get-PRDiagnosis {
     process {
         if (-not $ready) { return }
         $targets = @()
-        if ($PSCmdlet.ParameterSetName -eq 'Url') {
+        $source = $null
+        if ($PSCmdlet.ParameterSetName -eq 'Url' -and $Url -match '/pulls/?(\?|#|$)') {
+            try { $source = ConvertFrom-PRDPullsUrl -Value $Url }
+            catch {
+                $PSCmdlet.WriteError([System.Management.Automation.ErrorRecord]::new(
+                        $_.Exception, 'PRDoctor.BadPullsUrl', [System.Management.Automation.ErrorCategory]::InvalidArgument, $Url))
+                return
+            }
+        }
+        elseif ($PSCmdlet.ParameterSetName -eq 'Number' -and -not $Number) {
+            try { $source = Resolve-PRDPullsSource -Repo $Repo }
+            catch {
+                $PSCmdlet.WriteError([System.Management.Automation.ErrorRecord]::new(
+                        $_.Exception, 'PRDoctor.RepoNotFound', [System.Management.Automation.ErrorCategory]::InvalidArgument, $Repo))
+                return
+            }
+        }
+
+        if ($source) {
+            try { $numbers = @(Get-PRDPullRequestNumberList -Repo $source.Repo -Query $source.Query -FromCache:$FromCache) }
+            catch {
+                $PSCmdlet.WriteError([System.Management.Automation.ErrorRecord]::new(
+                        $_.Exception, 'PRDoctor.ListFailed', [System.Management.Automation.ErrorCategory]::ReadError, $source.Repo))
+                return
+            }
+            $what = if ($source.Query) { "pull request(s) of $($source.Repo) that match '$($source.Query)'" } elseif ($FromCache) { "cached pull request(s) of $($source.Repo)" } else { "open pull request(s) of $($source.Repo)" }
+            Write-Verbose "Diagnosing $($numbers.Count) $what."
+            $targets = @($numbers | ForEach-Object { [pscustomobject]@{ Repo = $source.Repo; Number = $_ } })
+        }
+        elseif ($PSCmdlet.ParameterSetName -eq 'Url') {
             $null = $Url -match '^https?://github\.com/(?<repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/(?<n>\d+)'
             $targets = @([pscustomobject]@{ Repo = $Matches.repo; Number = [int]$Matches.n })
         }

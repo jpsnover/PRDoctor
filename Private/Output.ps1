@@ -161,3 +161,74 @@ function Resolve-PRDRepo {
     if ($url -and "$url" -match 'github\.com[:/](?<owner>[A-Za-z0-9_.-]+)/(?<name>[A-Za-z0-9_.-]+?)(\.git)?/?$') { return "$($Matches.owner)/$($Matches.name)" }
     throw [System.InvalidOperationException]::new('-Repo was not given, no default repository is configured (config.json "defaultRepo" or $env:PRDOCTOR_REPO), and the current directory is not a github.com clone. Pass -Repo owner/name, for example -Repo AI-Rosetta-Stone/ai-triad-research.')
 }
+function ConvertFrom-PRDPullsUrl {
+    <#
+    .SYNOPSIS
+    Parses a pull request list URL (https://github.com/owner/name/pulls, optionally with ?q=...) into
+    the repository and the search query, if any.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([Parameter(Mandatory)][string]$Value)
+    if ($Value -notmatch '^https?://github\.com/(?<owner>[A-Za-z0-9_.-]+)/(?<name>[A-Za-z0-9_.-]+)/pulls/?(?:\?(?<qs>[^#]*))?(?:#.*)?$') {
+        throw [System.ArgumentException]::new("'$Value' is not a pull request list URL. Use https://github.com/owner/name/pulls, for example https://github.com/AI-Rosetta-Stone/ai-triad-research/pulls.")
+    }
+    $repo = "$($Matches.owner)/$($Matches.name)"
+    $query = $null
+    if ($Matches['qs']) {
+        foreach ($pair in ($Matches['qs'] -split '&')) {
+            $kv = $pair -split '=', 2
+            if ($kv[0] -eq 'q' -and $kv.Count -eq 2) { $query = [uri]::UnescapeDataString(($kv[1] -replace '\+', ' ')).Trim() }
+        }
+    }
+    [pscustomobject]@{ Repo = $repo; Query = $query }
+}
+
+function Resolve-PRDPullsSource {
+    <#
+    .SYNOPSIS
+    Finds the pull request list to diagnose when no pull request numbers are given.
+    .DESCRIPTION
+    Order: -Repo when given (its open pull requests), then the PRDOCTOR_PULLS_URL environment variable,
+    then "defaultPullsUrl" in the module's config.json, then the open pull requests of Resolve-PRDRepo.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param([string]$Repo)
+    if ($Repo) { return [pscustomobject]@{ Repo = (ConvertTo-PRDRepoName -Value $Repo); Query = $null } }
+    if ($env:PRDOCTOR_PULLS_URL) { return (ConvertFrom-PRDPullsUrl -Value $env:PRDOCTOR_PULLS_URL) }
+    $configPath = Join-Path $script:PRDModuleRoot 'config.json'
+    if (Test-Path -LiteralPath $configPath) {
+        $config = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
+        if ($config.PSObject.Properties['defaultPullsUrl'] -and $config.defaultPullsUrl) { return (ConvertFrom-PRDPullsUrl -Value ([string]$config.defaultPullsUrl)) }
+    }
+    [pscustomobject]@{ Repo = (Resolve-PRDRepo); Query = $null }
+}
+
+function Get-PRDPullRequestNumberList {
+    <#
+    .SYNOPSIS
+    Lists the pull request numbers of a pull request list: the open pull requests of the repository, or
+    the matches of the list's search query. With -FromCache, the pull requests that have a cache entry.
+    #>
+    [CmdletBinding()]
+    [OutputType([int])]
+    param(
+        [Parameter(Mandatory)][string]$Repo,
+        [string]$Query,
+        [switch]$FromCache
+    )
+    if ($FromCache) {
+        $dir = Join-Path (Get-PRDCacheRoot) ($Repo -replace '[\/]', '__')
+        if (-not (Test-Path -LiteralPath $dir)) { throw [System.IO.FileNotFoundException]::new("Nothing is cached for $Repo under $dir. Run without -FromCache first.") }
+        return @(Get-ChildItem -LiteralPath $dir -Directory | Where-Object Name -Match '^\d+$' | ForEach-Object { [int]$_.Name } | Sort-Object -Descending)
+    }
+    if ($Query) {
+        # The pulls page shows only pull requests of its repository; the search API needs that said.
+        $terms = @($Query -split '\s+' | Where-Object { $_ -and $_ -notmatch '^repo:' })
+        if ($terms -notcontains 'is:pr' -and $terms -notcontains 'type:pr') { $terms = @('is:pr') + $terms }
+        $q = [uri]::EscapeDataString((@("repo:$Repo") + $terms) -join ' ')
+        return @(Invoke-PRDApiPaged -Path "search/issues?q=$q" -Property 'items' | ForEach-Object { [int]$_.number })
+    }
+    @(Invoke-PRDApiPaged -Path "repos/$Repo/pulls?state=open" | ForEach-Object { [int]$_.number })
+}
